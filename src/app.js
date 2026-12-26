@@ -18758,8 +18758,10 @@ const Gemini = {
       return o;
     },
     async generate(e, t) {
-      let s = await this.model(e);
-      for (let o = 0; o < 2; o++) {
+      let s = await this.model(e),
+        list;
+      const tried = [];
+      for (let o = 0; o < 4; o++) {
         const a = await fetch(`${this.base}/models/${s}:generateContent`, {
             method: "POST",
             headers: {
@@ -18773,22 +18775,30 @@ const Gemini = {
           return ((((i.candidates || [])[0] || {}).content || {}).parts || [])
             .map((h) => h.text || "")
             .join("");
-        if (
-          (a.status === 404 ||
-            (a.status === 400 &&
-              /model/i.test((i.error || {}).message || ""))) &&
-          o === 0
-        ) {
-          s = await this.model(e, !0);
+        const busy = a.status === 500 || a.status === 503,
+          gone =
+            a.status === 404 ||
+            (a.status === 400 && /model/i.test((i.error || {}).message || ""));
+        if ((busy || gone) && o < 3) {
+          // Busy or retired model: wait a moment, then try a different one.
+          tried.push(s);
+          list = list || (await this.models(e));
+          const rest = list.filter((m) => !tried.includes(m));
+          if (rest.length) s = this.pick(rest);
+          if (gone)
+            try {
+              localStorage.setItem("lp-ai-model", s);
+            } catch {}
+          else await new Promise((done) => setTimeout(done, 1500 * (o + 1)));
           continue;
         }
-        throw a.status === 429
-          ? new Error(
-              "Gemini's free limit is used up for the moment. Try again in a minute.",
-            )
-          : new Error(
-              (i.error && i.error.message) || `Gemini said ${a.status}`,
-            );
+        throw new Error(
+          a.status === 429
+            ? "Gemini's free limit is used up for the moment. Try again in a minute."
+            : busy
+              ? "Gemini is very busy right now. Try again in a few minutes."
+              : (i.error && i.error.message) || `Gemini said ${a.status}`,
+        );
       }
     },
   },
